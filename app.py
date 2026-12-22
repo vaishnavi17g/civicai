@@ -2,6 +2,7 @@ import os, sqlite3, uuid, secrets
 from datetime import datetime
 from functools import wraps
 from flask import Flask, g, render_template, request, redirect, url_for, session, jsonify, flash, abort
+from werkzeug.security import generate_password_hash, check_password_hash
 from ai_engine import analyze
 
 
@@ -25,6 +26,8 @@ CREATE TABLE IF NOT EXISTS complaints(
  lat REAL, lng REAL, address TEXT, image TEXT, created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS notifications(
  id INTEGER PRIMARY KEY AUTOINCREMENT, complaint_id INTEGER, message TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS users(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE, password_hash TEXT, created_at TEXT);
 """
 
 def db():
@@ -43,6 +46,18 @@ def now(): return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 def notify(cid, msg):
     db().execute("INSERT INTO notifications(complaint_id,message,created_at) VALUES(?,?,?)", (cid, msg, now()))
+
+def register_user(username, password):
+    username = username.strip()
+    if len(username) < 3 or len(password) < 8:
+        return False
+    try:
+        db().execute("INSERT INTO users(username,password_hash,created_at) VALUES(?,?,?)",
+                     (username, generate_password_hash(password), now()))
+    except sqlite3.IntegrityError:
+        return False
+    db().commit()
+    return True
 
 def admin_required(f):
     @wraps(f)
@@ -68,8 +83,20 @@ def user_register():
     return render_template("user_login.html", register=True)
 
 @app.route("/login", methods=["GET", "POST"])
+def user_signin():
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        u = db().execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+        if u and check_password_hash(u["password_hash"], request.form.get("password", "")):
+            session["user"] = u["username"]
+            return redirect(url_for("index"))
+        flash("Invalid username or password.")
+    return render_template("user_login.html", register=False)
 
-
+@app.route("/logout")
+def user_logout():
+    session.pop("user", None)
+    return redirect(url_for("index"))
 
 @app.route("/")
 def index():
